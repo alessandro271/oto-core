@@ -13,8 +13,12 @@ rest: a field Nextmotion adds tomorrow never reaches the caller.
 - Files — the recording of a visit, a prescription's PDF, a patient document,
   photos and videos — as METADATA only: id, type, size, date, counts. Never a
   URL (`media_file`), never a preview, never the bytes.
-- An answer embedded inline in a questionnaire or a note (`data:` URI: a
-  drawing, a photo, a signature) is dropped and replaced by a marker.
+- A text is returned with its HTML entities decoded. An inline file in it (`data:`
+  URI: a drawing, a photo, a signature) is dropped and replaced by a marker, and so
+  is every absolute URL, wherever it stands: a signed URL never leaves.
+- Every value kept is a scalar (text, number, boolean, null). A reference to
+  another record is its id; any other object or list where a scalar is expected
+  is refused (`ValueError`), never passed on.
 - The patient as an id only (`patient`), on every record, so that a host can
   name each patient it served. `patients_served` reads them back.
 
@@ -28,6 +32,7 @@ function is served as is by every host.
 """
 from __future__ import annotations
 
+import html
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -59,11 +64,96 @@ QUESTION_FIELDS = ("id", "type", "val", "y", "n", "min", "max")
 
 #: What replaces an inline file found in a text or an answer.
 INLINE_FILE_OMITTED = "[inline file omitted]"
-_DATA_URI = re.compile(r"data:[A-Za-z0-9.+/-]*(;[A-Za-z0-9=.+-]+)*,[A-Za-z0-9+/=%._~-]*")
+#: What replaces an absolute URL found in a text.
+LINK_OMITTED = "[link omitted]"
+
+# Every pattern below is searched on the text with its HTML entities DECODED, and
+# runs in linear time (bounded repetitions, anchored starts): a text of any length
+# never stalls a read.
+
+#: The start of an inline file: `data:` then a media type, a parameter or its comma —
+#: never the word of a sentence ("data: allergies").
+_DATA_START = re.compile(r"(?<![a-z0-9])data\s*:\s*(?=[a-z0-9.+-]{0,64}\s*/|[;,])",
+                         re.IGNORECASE)
+#: Where an inline file ends: a quote, a bracket, a tag sign, or the end of the text.
+_DATA_STOP = re.compile(r"[\"'<>)]")
+#: A base64 payload is swallowed whole, past a quoted parameter or blanks.
+_BASE64_HEAD = re.compile(r"base64\s*,", re.IGNORECASE)
+_BASE64_BODY = re.compile(r"[a-z0-9+/=%\s]*", re.IGNORECASE)
+_HEAD_SPAN = 256
+#: An inline SVG, XML or HTML document: swallowed up to its last closing tag.
+_MARKUP_TYPE = re.compile(r"[a-z0-9.+-]{0,32}\s*/\s*[a-z0-9.+-]{0,32}(?:svg|xml|html)",
+                          re.IGNORECASE)
+_MARKUP_END = re.compile(r"<\s*/\s*(?:svg|xml|html)\s*>", re.IGNORECASE)
+#: The start of an answer that IS an inline file.
+_DATA_ANSWER = re.compile(r"\s*data\s*:", re.IGNORECASE)
+#: An absolute URL, wherever it stands (attribute, CSS, markdown, bare text): a scheme
+#: then two slashes or backslashes, or a protocol-relative `//host.tld`.
+_URL = re.compile(
+    r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,15}\s*:\s*[/\\]{2}[^\s\"'<>]*"
+    r"|(?<![\w:/\\])[/\\]{2}[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+[^\s\"'<>]*",
+    re.IGNORECASE)
+_DECODE_PASSES = 5
+
+
+def _decoded(value: str) -> str:
+    """The text with its HTML entities decoded, nested ones included (`&amp;#58;`)."""
+    for _ in range(_DECODE_PASSES):
+        plain = html.unescape(value)
+        if plain == value:
+            break
+        value = plain
+    return value
+
+
+def _data_end(value: str, at: int) -> int:
+    """Where the inline file whose header ends at `at` ends."""
+    if _MARKUP_TYPE.match(value, at):
+        last = None
+        for last in _MARKUP_END.finditer(value, at):
+            pass
+        return last.end() if last else len(value)
+    stop = _DATA_STOP.search(value, at)
+    end = stop.start() if stop else len(value)
+    head = _BASE64_HEAD.search(value, at, min(len(value), at + _HEAD_SPAN))
+    if head is not None:
+        end = max(end, _BASE64_BODY.match(value, head.end()).end())
+    return end
+
+
+def _without_inline_files(value: str) -> str:
+    out, pos = [], 0
+    while True:
+        found = _DATA_START.search(value, pos)
+        if found is None:
+            out.append(value[pos:])
+            return "".join(out)
+        out += [value[pos:found.start()], INLINE_FILE_OMITTED]
+        pos = _data_end(value, found.end())
+
+
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _scalar(value: Any, what: str) -> Any:
+    if not isinstance(value, _SCALARS):
+        raise ValueError(f"unexpected Nextmotion {what}: a scalar was expected.")
+    return value
+
+
+def _ref(value: Any, what: str) -> Any:
+    """A scalar, or a referenced object reduced to its id."""
+    if isinstance(value, dict):
+        value = value.get("id")
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            raise ValueError(f"unexpected Nextmotion {what}: an object without an id.")
+    return _scalar(value, what)
 
 
 def _pick(row: Dict[str, Any], fields: Iterable[str]) -> Dict[str, Any]:
-    return {k: row.get(k) for k in fields}
+    """The named fields, each a scalar or an object reduced to its id, a string
+    through the text rules."""
+    return {k: text(_ref(row.get(k), k)) for k in fields}
 
 
 def _obj(value: Any, what: str) -> Optional[Dict[str, Any]]:
@@ -78,8 +168,12 @@ def _sub(value: Any, fields: Iterable[str], what: str) -> Optional[Dict[str, Any
 
 
 def text(value: Any) -> Any:
-    """A free text with every inline file (`data:` URI) replaced by a marker."""
-    return _DATA_URI.sub(INLINE_FILE_OMITTED, value) if isinstance(value, str) else value
+    """A free text, its HTML entities decoded, with every inline file (`data:` URI)
+    and every absolute URL replaced by a marker. Any other scalar is kept; an object
+    or a list is refused."""
+    if not isinstance(value, str):
+        return _scalar(value, "text")
+    return _URL.sub(LINK_OMITTED, _without_inline_files(_decoded(value)))
 
 
 def file_meta(value: Any) -> Optional[Dict[str, Any]]:
@@ -97,12 +191,16 @@ def answers(value: Any) -> List[Dict[str, Any]]:
         raise ValueError("unexpected Nextmotion answers: `a` is not a list.")
     out = []
     for row in rows:
-        val = row.get("val") if isinstance(row, dict) else None
-        if isinstance(val, str) and val.startswith("data:"):
-            out.append({"q_id": row.get("q_id"), "val": None, "omitted": "inline_file"})
+        if not isinstance(row, dict):
+            raise ValueError("unexpected Nextmotion answer: not an object.")
+        q_id, val = text(_scalar(row.get("q_id"), "answer id")), row.get("val")
+        if isinstance(val, str) and _DATA_ANSWER.match(_decoded(val)):
+            out.append({"q_id": q_id, "val": None, "omitted": "inline_file"})
+        elif isinstance(val, list):
+            # A multiple choice: its scalars, each through the text rules.
+            out.append({"q_id": q_id, "val": [text(v) for v in val]})
         else:
-            out.append({"q_id": row.get("q_id") if isinstance(row, dict) else None,
-                        "val": text(val)})
+            out.append({"q_id": q_id, "val": text(val)})
     return out
 
 
@@ -113,15 +211,23 @@ def questions(value: Any) -> Optional[Dict[str, Any]]:
     if obj is None:
         return None
     header = _obj(obj.get("h"), "questionnaire header")
+    rows = obj.get("q") or []
+    if not isinstance(rows, list):
+        raise ValueError("unexpected Nextmotion questionnaire: `q` is not a list.")
     out = []
-    for q in obj.get("q") or []:
+    for q in rows:
         if not isinstance(q, dict):
             raise ValueError("unexpected Nextmotion question: not an object.")
-        row = {k: q[k] for k in QUESTION_FIELDS if k in q}
+        row = {k: text(q[k]) for k in QUESTION_FIELDS if k in q}
         if "boxes" in q:
-            row["boxes"] = [_pick(b, ("id", "val")) for b in q.get("boxes") or []]
+            boxes = q.get("boxes") or []
+            if not isinstance(boxes, list) or not all(isinstance(b, dict) for b in boxes):
+                raise ValueError("unexpected Nextmotion question: `boxes` is not a list "
+                                 "of objects.")
+            row["boxes"] = [{"id": _scalar(b.get("id"), "box id"), "val": text(b.get("val"))}
+                            for b in boxes]
         out.append(row)
-    return {"header": None if header is None else header.get("val"), "questions": out}
+    return {"header": None if header is None else text(header.get("val")), "questions": out}
 
 
 def patient_id(row: Dict[str, Any], given: Optional[str] = None) -> str:
@@ -182,12 +288,13 @@ def media_record(row: Dict[str, Any], patient: str) -> Dict[str, Any]:
     assets = row.get("media_assets") or []
     if not isinstance(assets, list):
         raise ValueError("unexpected Nextmotion media record: `media_assets` is not a list.")
-    consult = row.get("consultation")
+    if not all(isinstance(a, dict) for a in assets):
+        raise ValueError("unexpected Nextmotion media record: an asset is not an object.")
     return {**_pick(row, MEDIA_RECORD_FIELDS),
-            "consultation": consult.get("id") if isinstance(consult, dict) else consult,
+            "consultation": _ref(row.get("consultation"), "consultation"),
             "patient": patient_id(row, patient),
             "asset_count": len(assets),
-            "asset_types": [a.get("media_type") for a in assets if isinstance(a, dict)]}
+            "asset_types": [_scalar(a.get("media_type"), "media type") for a in assets]}
 
 
 def patient_document(row: Dict[str, Any], patient: str) -> Dict[str, Any]:
