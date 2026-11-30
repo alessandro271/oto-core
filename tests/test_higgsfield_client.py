@@ -341,3 +341,28 @@ def test_price_of_kling_30_turbo():
 def test_price_of_per_video_second_needs_a_duration():
     p = hf.price_of({"pricing_description": KLING_30_TURBO}, {"resolution": "720p"})
     assert p["usd"] is None and "duration" in p["basis"]
+
+
+# --- price_of: resolution, then a dash, then its rate (Genjutsu Light) -----------
+# Read from the live estimate on 2026-11-30 (signal #2072): both genjutsu-light
+# models answer with an em-dash between resolution and rate, and the job was refused.
+GENJUTSU_LIGHT = "Price per second (output): 480p — $0.0739; 720p — $0.1471; 1080p — $0.2936."
+
+
+def test_price_of_a_dash_separated_sentence_at_the_asked_resolution():
+    p = hf.price_of({"type": "description", "pricing_description": GENJUTSU_LIGHT},
+                    {"duration": 8, "resolution": "720p"})
+    assert p["usd"] == round(0.1471 * 8, 4)
+    assert p["approximate"] is True
+
+
+def test_price_of_a_dash_separated_sentence_without_resolution_takes_the_highest_rate():
+    p = hf.price_of({"pricing_description": GENJUTSU_LIGHT}, {"duration": 3})
+    assert p["usd"] == round(0.2936 * 3, 4)
+
+
+@pytest.mark.parametrize("dash", ["—", "–", "-"])
+def test_price_of_reads_any_dash_between_resolution_and_rate(dash):
+    sentence = f"Price per second (output): 480p {dash} $0.0739; 1080p {dash} $0.2936."
+    p = hf.price_of({"pricing_description": sentence}, {"duration": 2, "resolution": "480p"})
+    assert p["usd"] == round(0.0739 * 2, 4)

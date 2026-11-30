@@ -86,7 +86,9 @@ _RATE = re.compile(r"\$(\d+(?:\.\d+)?)(?: per second of generated video)? at (\d
 # The resolution can also come FIRST (Kling 3.0 Turbo, Kling 4.0, read 2026-11-22):
 # "Standard self-serve rates in USD per video second: 720p: $0.1257; 1080p: $0.1879;
 # 4K: $0.549. Total price = selected rate × output duration in seconds."
-_RATE_RES_FIRST = re.compile(r"\b(\d{3,4}p|\dk): \$(\d+(?:\.\d+)?)", re.I)
+# or with a dash between them (Genjutsu Light, read 2026-11-30):
+# "Price per second (output): 480p — $0.0739; 720p — $0.1471; 1080p — $0.2936."
+_RATE_RES_FIRST = re.compile(r"\b(\d{3,4}p|\dk)\s*[:\u2014\u2013-]\s*\$(\d+(?:\.\d+)?)", re.I)
 # A per-second price says so in one of these words.
 _PER_SECOND = re.compile(r"per (?:video )?second", re.I)
 
