@@ -582,15 +582,22 @@ class DriveClient:
             raise DriveClientError(f"Failed to rename file {file_id}: {e}")
 
     def delete_file(self, file_id: str) -> Dict:
-        """Permanently delete a file from Google Drive."""
+        """Move a file or folder to the Drive trash.
+
+        The owner can restore it from Trash for 30 days. Never a permanent
+        delete: the tool tells the user the file goes to Trash, so it must.
+        """
         try:
-            self.service.files().delete(
+            self.service.files().update(
                 fileId=file_id,
+                body={'trashed': True},
+                fields='id,name,trashed',
                 supportsAllDrives=True
             ).execute()
             return {
                 'status': 'success',
                 'file_id': file_id,
+                'trashed': True,
             }
         except Exception as e:
             raise DriveClientError(f"Failed to delete file {file_id}: {e}")
