@@ -38,7 +38,7 @@ Un connecteur à plusieurs accès (`accesses`) a le type de chacun, et compte da
 | `fullenrich` | FullEnrich | 1.0.1 | clé | oui | 2 | 1 | 1 | 0 | non | 1 | non | 0 |
 | `gmail` | Gmail | 2.1.1 | connexion d'une personne (OAuth) | non | 15 | 8 | 4 | 3 | non | 15 | oui | 0 |
 | `google_calendar` | Google Calendar | 1.0.1 | connexion d'une personne (OAuth) | non | 7 | 4 | 0 | 3 | non | 7 | oui | 0 |
-| `google_drive` | Google Drive | 1.3.0 | connexion d'une personne (OAuth) | non | 16 | 7 | 5 | 4 | non | 16 | oui | 0 |
+| `google_drive` | Google Drive | 1.3.1 | connexion d'une personne (OAuth) | non | 16 | 7 | 5 | 4 | non | 16 | oui | 0 |
 | `google_search_console` | Google Search Console | 2.0.1 | compte de service (assertion signée) ou connexion d'une personne (OAuth) | non | 6 | 5 | 1 | 0 | oui | 6 | oui | 0 |
 | `google_sheets` | Google Sheets | 1.0.2 | connexion d'une personne (OAuth) | non | 5 | 2 | 2 | 1 | non | 5 | oui | 0 |
 | `granola` | Granola | 1.0.1 | clé | non | 8 | 5 | 2 | 1 | oui | 8 | non | 0 |
