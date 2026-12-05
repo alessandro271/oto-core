@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oto-core"
-version = "1.266.0"
+version = "1.267.0"
 description = "Oto connector library — API clients for AI agents. Credentials are always provided by the consumer."
 readme = "README.md"
 license = { text = "MIT" }
