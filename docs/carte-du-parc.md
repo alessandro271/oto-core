@@ -23,7 +23,7 @@ Un connecteur à plusieurs accès (`accesses`) a le type de chacun, et compte da
 | `alma` | Alma | 1.0.3 | clé | non | 3 | 3 | 0 | 0 | oui | 3 | non | 0 |
 | `amplemarket` | Amplemarket | 1.0.1 | clé | non | 48 | 28 | 15 | 5 | oui | 48 | non | 0 |
 | `amplitude` | Amplitude | 1.2.1 | clé | non | 16 | 16 | 0 | 0 | non | 0 | non | 0 |
-| `apollo` | Apollo.io | 1.1.2 | clé | non | 30 | 16 | 10 | 4 | non | 30 | non | 0 |
+| `apollo` | Apollo.io | 1.2.0 | clé | non | 33 | 17 | 12 | 4 | non | 33 | non | 0 |
 | `attio` | Attio | 1.3.1 | clé | non | 47 | 28 | 11 | 8 | oui | 47 | non | 0 |
 | `brevo` | Brevo | 2.0.1 | clé | non | 62 | 36 | 16 | 10 | oui | 62 | non | 0 |
 | `claap` | Claap | 1.0.2 | clé | non | 6 | 5 | 0 | 1 | non | 6 | non | 0 |
@@ -47,7 +47,7 @@ Un connecteur à plusieurs accès (`accesses`) a le type de chacun, et compte da
 | `higgsfield` | Higgsfield | 1.1.4 | clé | non | 5 | 2 | 2 | 1 | oui | 5 | non | 0 |
 | `hubspot` | HubSpot | 1.0.3 | clé | non | 25 | 13 | 7 | 5 | non | 25 | non | 0 |
 | `hunter` | Hunter.io | 1.0.2 | clé | oui | 4 | 1 | 3 | 0 | oui, avec solde | 3 | non | 0 |
-| `instantly` | Instantly | 1.0.2 | clé | non | 34 | 21 | 5 | 8 | oui | 0 | non | 0 |
+| `instantly` | Instantly | 1.1.0 | clé | non | 36 | 21 | 6 | 9 | oui | 0 | non | 0 |
 | `jefacture` | jefacture.com | 1.0.1 | connexion d'une personne (OAuth) | non | 11 | 11 | 0 | 0 | non | 11 | non | 0 |
 | `klaviyo` | Klaviyo | 1.0.1 | clé | non | 25 | 19 | 2 | 4 | oui | 25 | non | 0 |
 | `lemlist` | lemlist | 1.6.3 | clé | non | 127 | 57 | 34 | 36 | oui | 127 | non | 0 |
@@ -83,7 +83,7 @@ Un connecteur à plusieurs accès (`accesses`) a le type de chacun, et compte da
 | `typeform` | Typeform | 1.2.1 | clé | non | 12 | 6 | 1 | 5 | non | 12 | non | 0 |
 | `wttj_ats` | Welcome to the Jungle ATS | 1.0.1 | clé | non | 10 | 7 | 3 | 0 | non | 0 | non | 0 |
 | `yousign` | Yousign | 1.1.2 | clé | non | 13 | 5 | 7 | 1 | oui | 0 | non | 0 |
-| **total : 66** |  |  |  |  | 1577 | 1017 | 344 | 216 |  | 1098 |  | 0 |
+| **total : 66** |  |  |  |  | 1582 | 1018 | 347 | 217 |  | 1101 |  | 0 |
 
 ## Par type
 
@@ -94,4 +94,4 @@ Un connecteur à plusieurs accès (`accesses`) a le type de chacun, et compte da
 | compte de service (assertion signée) | 1 | 6 |
 | clé de l'hôte | 2 | 30 |
 | sans clé | 0 | 0 |
-| clé | 52 | 1451 |
+| clé | 52 | 1456 |

@@ -12,6 +12,7 @@ import requests
 
 from ..common.credentials import require
 from ..http.client import refuse_redirect
+from ._tasks import _TasksMixin
 
 _HTTP_TIMEOUT = (10, 60)  # (connect, read) — never wait indefinitely
 
@@ -61,12 +62,13 @@ def _query(params: Dict[str, Any]) -> Dict[str, Any]:
             for k, v in params.items()}
 
 
-class ApolloClient:
+class ApolloClient(_TasksMixin):
     """
     Apollo.io API client for:
     - Organization search and enrichment
     - People search and matching
     - Job postings lookup
+    - Tasks on the team's contacts (`_tasks.py`)
     """
 
     # Canonical documented path (`/api/v1`) — `/v1` is a legacy alias that
