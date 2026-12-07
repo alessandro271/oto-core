@@ -50,7 +50,10 @@
 # Tasks (1.2.0): creating one or many on the team's contacts is a write (nothing leaves: a task is a to-do for a
 # user of the team; Apollo does not deduplicate them) and listing them a read sent as a POST with its arguments in
 # the query, as the reference documents it (read on 2026-12-06); the reference states no filter by contact, type or
-# status on that search.
+# status on that search. 1.2.1: status is required on both creations, as the reference lists it among the required
+# fields (the client sends scheduled when absent, a host sends only what the call gives); bulk_create_tasks takes 100
+# contacts at most, a bound of ours, not Apollo's: Apollo does not deduplicate tasks and no function here deletes one,
+# so a wrong batch is cleaned by hand; its note is personal, as create_task's.
 #
 # Not described here, left to the hand-written client:
 # - poll_webhook_result: a 404 result_pending read as "not ready yet", and an envelope (done, result) the client
@@ -77,7 +80,7 @@ connector:
   label: Apollo.io
   logo_domain: apollo.io
   namespace: apollo
-  version: 1.2.0
+  version: 1.2.1
   api_version: v1
   base_url: https://api.apollo.io/api/v1
   auth:
@@ -1055,19 +1058,19 @@ functions:
     input:
       type: object
       additionalProperties: false
-      required: [user_id, contact_id, task_type, due_at]
+      required: [user_id, contact_id, task_type, due_at, status]
       properties:
         user_id: &user_id { type: string, pattern: "^[A-Za-z0-9]+$", description: "The Apollo user the task is assigned to (the user_id of a mailbox in list_email_accounts)." }
         contact_id: *contact_id
         task_type: &task_type { enum: [call, outreach_manual_email, linkedin_step_connect, linkedin_step_message, linkedin_step_view_profile, linkedin_step_interact_post, action_item] }
         due_at: &due_at { type: string, minLength: 1, description: "ISO 8601 date-time with its offset, e.g. 2026-12-08T09:00:00-06:00." }
-        status: &task_status { enum: [scheduled, completed, skipped], description: "scheduled for a task to do (what the client sends when absent)." }
+        status: &task_status { enum: [scheduled, completed, skipped], description: "scheduled for a task to do; completed or skipped to record one already done." }
         priority: &task_priority { enum: [high, medium, low] }
         title: { type: string, minLength: 1 }
         note: { type: string, minLength: 1, personal: true, description: "Shown on the task: a call's brief." }
     examples:
       - title: A call to place tomorrow morning, with its brief
-        input: { user_id: 6a3e0d0e0a0b0c0d0e0f0a0b, contact_id: 6d0c0d0e0a0b0c0d0e0f0a0b, task_type: call, due_at: "2026-12-08T09:00:00-06:00", priority: high, title: Call about their deductions, note: "Why now: they are hiring a deductions analyst. Ask how disputes are filed today." }
+        input: { user_id: 6a3e0d0e0a0b0c0d0e0f0a0b, contact_id: 6d0c0d0e0a0b0c0d0e0f0a0b, task_type: call, due_at: "2026-12-08T09:00:00-06:00", status: scheduled, priority: high, title: Call about their deductions, note: "Why now: they are hiring a deductions analyst. Ask how disputes are filed today." }
     call:
       method: POST
       path: /tasks
@@ -1087,18 +1090,18 @@ functions:
     input:
       type: object
       additionalProperties: false
-      required: [user_id, contact_ids, task_type, due_at]
+      required: [user_id, contact_ids, task_type, due_at, status]
       properties:
         user_id: *user_id
-        contact_ids: *contact_ids
+        contact_ids: { type: array, minItems: 1, maxItems: 100, items: *contact_id, description: "Apollo contact ids (from search_contacts), at most 100: Apollo does not deduplicate tasks." }
         task_type: *task_type
         due_at: *due_at
         status: *task_status
         priority: *task_priority
-        note: { type: string, minLength: 1, description: "Shown on every task created." }
+        note: { type: string, minLength: 1, personal: true, description: "Shown on every task created." }
     examples:
       - title: Calls to place for two contacts
-        input: { user_id: 6a3e0d0e0a0b0c0d0e0f0a0b, contact_ids: [6d0c0d0e0a0b0c0d0e0f0a0b, 6d0c0d0e0a0b0c0d0e0f0a0c], task_type: call, due_at: "2026-12-08T09:00:00-06:00" }
+        input: { user_id: 6a3e0d0e0a0b0c0d0e0f0a0b, contact_ids: [6d0c0d0e0a0b0c0d0e0f0a0b, 6d0c0d0e0a0b0c0d0e0f0a0c], task_type: call, due_at: "2026-12-08T09:00:00-06:00", status: scheduled }
     call:
       method: POST
       path: /tasks/bulk_create

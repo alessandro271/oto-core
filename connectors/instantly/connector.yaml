@@ -81,13 +81,15 @@
 # create_campaign and update_campaign (1.1.0) follow the reference's Create campaign and Patch campaign pages, read
 # on 2026-12-06: the reference states no status for a created campaign, which has no lead until leads are added and
 # is started by activate_campaign alone; the timezone is a closed list; the reference does not say whether a PATCH replaces or merges `sequences`: update_campaign sends the whole
-# sequence and says to read the campaign first.
+# sequence and says to read the campaign first. A step's delay is the wait before the NEXT email, in the reference's
+# own words on both pages ("The delay value before sending the NEXT email"), so the last step's is 0 (1.1.1; 1.1.0
+# said the wait before the step, and its example sent the second email the same day as the first).
 connector:
   name: instantly
   label: Instantly
   logo_domain: instantly.ai
   namespace: instantly
-  version: 1.1.0
+  version: 1.1.1
   api_version: v2
   base_url: https://api.instantly.ai/api/v2
   auth: { kind: bearer, token: api_key }
@@ -1061,7 +1063,7 @@ functions:
       windows: name, timing from/to as HH:MM, days "0" Sunday to "6" Saturday,
       a timezone from Instantly's list) are required. sequences takes exactly
       one sequence (Instantly reads only the first) whose steps are emails:
-      delay (with delay_unit, days by default) and variants, each a subject and
+      delay (the wait before the NEXT email, 0 on the last) and variants, each a subject and
       an HTML body (<br/> for a line break). A later step with an empty subject
       goes in the same thread. Variables are written {{name}}: the lead's own
       ({{firstName}}, {{companyName}}…) and its custom_variables, so a step
@@ -1148,7 +1150,7 @@ functions:
                   required: [type, delay, variants]
                   properties:
                     type: { enum: [email] }
-                    delay: { type: number, minimum: 0, maximum: 527040, description: "Wait before this step, in delay_unit." }
+                    delay: { type: number, minimum: 0, maximum: 527040, description: "Wait after this step's email before the NEXT step's, in delay_unit; 0 on the last step." }
                     delay_unit: { enum: [minutes, hours, days], description: "days when absent." }
                     variants:
                       type: array
@@ -1183,9 +1185,9 @@ functions:
               - { name: Weekdays, timing: { from: "09:00", to: "17:00" }, days: { "1": true, "2": true, "3": true, "4": true, "5": true }, timezone: America/Chicago }
           sequences:
             - steps:
-                - { type: email, delay: 0, variants: [{ subject: "{{subject}}", body: "{{e1}}" }] }
-                - { type: email, delay: 3, variants: [{ subject: "", body: "{{e2}}" }] }
-                - { type: email, delay: 4, variants: [{ subject: "", body: "{{e3}}" }] }
+                - { type: email, delay: 3, variants: [{ subject: "{{subject}}", body: "{{e1}}" }] }
+                - { type: email, delay: 4, variants: [{ subject: "", body: "{{e2}}" }] }
+                - { type: email, delay: 0, variants: [{ subject: "", body: "{{e3}}" }] }
           email_list: [jane@example.com]
           text_only: true
           stop_on_reply: true

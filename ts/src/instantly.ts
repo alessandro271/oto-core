@@ -1405,7 +1405,7 @@ export const createCampaign = defineFunction({
   connector: "instantly",
   class: "write",
   act: true,
-  description: "Create a new campaign, not launched: it emails nobody until leads are added and activate_campaign starts it. name and campaign_schedule (one or more sending windows: name, timing from/to as HH:MM, days \"0\" Sunday to \"6\" Saturday, a timezone from Instantly's list) are required. sequences takes exactly one sequence (Instantly reads only the first) whose steps are emails: delay (with delay_unit, days by default) and variants, each a subject and an HTML body (<br/> for a line break). A later step with an empty subject goes in the same thread. Variables are written {{name}}: the lead's own ({{firstName}}, {{companyName}}…) and its custom_variables, so a step whose subject is {{subject}} and body {{e1}} sends each lead the text written for them. email_list names the sending accounts (list_accounts). Answers the campaign with its id. Needs campaigns:create. In French: créer une campagne instantly, nouvelle campagne, créer une séquence d'emails.",
+  description: "Create a new campaign, not launched: it emails nobody until leads are added and activate_campaign starts it. name and campaign_schedule (one or more sending windows: name, timing from/to as HH:MM, days \"0\" Sunday to \"6\" Saturday, a timezone from Instantly's list) are required. sequences takes exactly one sequence (Instantly reads only the first) whose steps are emails: delay (the wait before the NEXT email, 0 on the last) and variants, each a subject and an HTML body (<br/> for a line break). A later step with an empty subject goes in the same thread. Variables are written {{name}}: the lead's own ({{firstName}}, {{companyName}}…) and its custom_variables, so a step whose subject is {{subject}} and body {{e1}} sends each lead the text written for them. email_list names the sending accounts (list_accounts). Answers the campaign with its id. Needs campaigns:create. In French: créer une campagne instantly, nouvelle campagne, créer une séquence d'emails.",
   schema: {
     "type": "object",
     "additionalProperties": false,
@@ -1595,7 +1595,7 @@ export const createCampaign = defineFunction({
                     "type": "number",
                     "minimum": 0,
                     "maximum": 527040,
-                    "description": "Wait before this step, in delay_unit."
+                    "description": "Wait after this step's email before the NEXT step's, in delay_unit; 0 on the last step."
                   },
                   "delay_unit": {"enum": ["minutes", "hours", "days"], "description": "days when absent."},
                   "variants": {
@@ -1642,7 +1642,7 @@ export const createCampaign = defineFunction({
     }
   },
   examples: [
-    { title: "A draft whose three emails are written per lead", input: {"name": "Spring outreach", "campaign_schedule": {"schedules": [{"name": "Weekdays", "timing": {"from": "09:00", "to": "17:00"}, "days": {"1": true, "2": true, "3": true, "4": true, "5": true}, "timezone": "America/Chicago"}]}, "sequences": [{"steps": [{"type": "email", "delay": 0, "variants": [{"subject": "{{subject}}", "body": "{{e1}}"}]}, {"type": "email", "delay": 3, "variants": [{"subject": "", "body": "{{e2}}"}]}, {"type": "email", "delay": 4, "variants": [{"subject": "", "body": "{{e3}}"}]}]}], "email_list": ["jane@example.com"], "text_only": true, "stop_on_reply": true, "open_tracking": false} },
+    { title: "A draft whose three emails are written per lead", input: {"name": "Spring outreach", "campaign_schedule": {"schedules": [{"name": "Weekdays", "timing": {"from": "09:00", "to": "17:00"}, "days": {"1": true, "2": true, "3": true, "4": true, "5": true}, "timezone": "America/Chicago"}]}, "sequences": [{"steps": [{"type": "email", "delay": 3, "variants": [{"subject": "{{subject}}", "body": "{{e1}}"}]}, {"type": "email", "delay": 4, "variants": [{"subject": "", "body": "{{e2}}"}]}, {"type": "email", "delay": 0, "variants": [{"subject": "", "body": "{{e3}}"}]}]}], "email_list": ["jane@example.com"], "text_only": true, "stop_on_reply": true, "open_tracking": false} },
   ],
   refusals: [
     { code: "scope_missing", when: 403, message: "The Instantly API key lacks campaigns:create (or campaigns:all, all:create, all:all): a read-only key refuses this action. Create a key with it in Settings, Integrations, API keys." },
@@ -1857,7 +1857,7 @@ export const updateCampaign = defineFunction({
                     "type": "number",
                     "minimum": 0,
                     "maximum": 527040,
-                    "description": "Wait before this step, in delay_unit."
+                    "description": "Wait after this step's email before the NEXT step's, in delay_unit; 0 on the last step."
                   },
                   "delay_unit": {"enum": ["minutes", "hours", "days"], "description": "days when absent."},
                   "variants": {
@@ -2108,7 +2108,7 @@ export const connector = defineConnector({
   name: "instantly",
   label: "Instantly",
   namespace: "instantly",
-  version: "1.1.0",
+  version: "1.1.1",
   apiVersion: "v2",
   logoDomain: "instantly.ai",
   logo: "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",

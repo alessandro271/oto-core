@@ -56,9 +56,9 @@ VALUES = {
     "campaign_schedule": {"schedules": [{"name": "Weekdays", "timing": {"from": "09:00", "to": "17:00"},
                                          "days": {"1": True, "5": True}, "timezone": "America/Chicago"}],
                           "start_date": "2026-12-07", "end_date": "2026-12-31"},
-    "sequences": [{"steps": [{"type": "email", "delay": 0, "delay_unit": "days",
+    "sequences": [{"steps": [{"type": "email", "delay": 3, "delay_unit": "days",
                               "variants": [{"subject": "{{subject}}", "body": "{{e1}}", "v_disabled": False}]},
-                             {"type": "email", "delay": 3, "variants": [{"subject": "", "body": "{{e2}}"}]}]}],
+                             {"type": "email", "delay": 0, "variants": [{"subject": "", "body": "{{e2}}"}]}]}],
     "email_list": ["jane@example.com", "john@example.com"], "daily_limit": 40, "email_gap": 10,
     "random_wait_max": 5, "text_only": True, "first_email_text_only": False, "stop_on_reply": True,
     "stop_on_auto_reply": False, "stop_for_company": True, "link_tracking": False, "open_tracking": False,
@@ -193,9 +193,9 @@ def _cases():
             yield pytest.param(name, arguments, id=f"{name}: every argument #{i}")
 
 
-def test_the_description_is_version_1_1_0_and_passes_the_fabrique():
+def test_the_description_is_version_1_1_1_and_passes_the_fabrique():
     description = _description()
-    assert description["connector"]["version"] == "1.1.0"
+    assert description["connector"]["version"] == "1.1.1"
     module = connector_module(check(description, INSTANTLY))
     assert module.generated and module.skipped == []
 

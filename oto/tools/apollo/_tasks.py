@@ -20,6 +20,9 @@ TASK_PRIORITIES = ("high", "medium", "low")
 #: `scheduled` for a task to do; `completed` or `skipped` to record one already done.
 TASK_STATUSES = ("scheduled", "completed", "skipped")
 TASK_SORT_FIELDS = ("task_due_at", "task_priority")
+#: Contacts in one `bulk_create_tasks`: a bound of ours, not Apollo's. Apollo does not deduplicate tasks and nothing
+#: here deletes one, so a wrong batch is cleaned by hand.
+BULK_TASKS_MAX = 100
 
 
 def _one_of(value: Any, name: str, allowed: tuple) -> Any:
@@ -102,7 +105,7 @@ class _TasksMixin:
 
         Args:
             user_id: the Apollo user the tasks are assigned to
-            contact_ids: CONTACT ids of this team
+            contact_ids: CONTACT ids of this team, at most `BULK_TASKS_MAX` (100)
             task_type, due_at, status, priority, note: as `create_task` (no title here)
 
         Returns:
@@ -111,6 +114,8 @@ class _TasksMixin:
         if not isinstance(contact_ids, list) or not contact_ids or not all(
                 isinstance(c, str) and c.strip() for c in contact_ids):
             raise ValueError("contact_ids must be a non-empty list of contact ids")
+        if len(contact_ids) > BULK_TASKS_MAX:
+            raise ValueError(f"contact_ids: {len(contact_ids)} contacts, at most {BULK_TASKS_MAX} per call")
         data: Dict[str, Any] = {
             "user_id": _required(user_id, "user_id"),
             "contact_ids": contact_ids,
