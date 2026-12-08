@@ -383,3 +383,53 @@ def test_a_lead_is_served_without_its_contact_fields():
                      "phone": ["+33600000000"]}, "company": {"name": "Example"}}
     assert without_contacts({"leads": [lead]}) == {
         "leads": [{"lead": {"first_name": "Jane", "title": "CEO"}, "company": {"name": "Example"}}]}
+
+
+# --- company searches (database only) -------------------------------------------------------
+
+HOOK = "https://hooks.example.com/pipecorn"
+
+
+def test_a_company_search_goes_to_accounts_search_on_the_database(client):
+    client.search_companies(webhook_url=HOOK, name="SaaS", keyword=" saas ", company_size=["51-200"],
+                            naf_codes=["62.01Z"], min_headcount=50, limit=100)
+    method, url, kwargs = _sent(client)
+    assert (method, url) == ("POST", "https://app.pipecorn.com/api/v2/accounts/search")
+    assert kwargs["json"] == {"webhook_url": HOOK, "name": "SaaS", "keyword": "saas",
+                              "company_size": ["51-200"], "min_headcount": 50,
+                              "industry_codes": [{"system": "naf_rev2", "code": "62.01Z"}],
+                              "limit": 100, "live": False}
+
+
+@pytest.mark.parametrize("kwargs, words", [
+    ({"name": "x", "keyword": "saas"}, "webhook_url"),
+    ({"webhook_url": "ftp://x", "name": "x", "keyword": "saas"}, "webhook_url"),
+    ({"webhook_url": HOOK, "name": " ", "keyword": "saas"}, "name"),
+    ({"webhook_url": HOOK, "name": "x"}, "at least one filter"),
+    ({"webhook_url": HOOK, "name": "x", "company_size": ["50-200"]}, "unknown bands"),
+    ({"webhook_url": HOOK, "name": "x", "naf_codes": ["software"]}, "NAF"),
+    ({"webhook_url": HOOK, "name": "x", "min_headcount": -1}, "whole number"),
+    ({"webhook_url": HOOK, "name": "x", "keyword": "saas", "limit": 1001}, "1000"),
+])
+def test_a_company_search_pipecorn_would_refuse_is_refused_before_any_call(client, kwargs, words):
+    kwargs = {"webhook_url": None, **kwargs} if "webhook_url" not in kwargs else kwargs
+    with pytest.raises(ValueError, match=words):
+        client.search_companies(**kwargs)
+    client.session.request.assert_not_called()
+
+
+def test_a_company_list_is_read_by_its_id(client):
+    client.get_list(f" {SEARCH} ")
+    assert _sent(client)[:2] == ("GET", f"https://app.pipecorn.com/api/v2/lists/{SEARCH}")
+    with pytest.raises(ValueError):
+        client.get_list("../credits")
+
+
+def test_the_company_preview_is_free_and_on_the_database(client):
+    client.preview_companies(included_locations=["country:fr"], company_size=["201-500"])
+    method, url, kwargs = _sent(client)
+    assert (method, url) == ("POST", "https://app.pipecorn.com/api/v2/accounts/search/preview")
+    assert kwargs["json"] == {"included_locations": ["country:fr"], "company_size": ["201-500"],
+                              "live": False}
+    with pytest.raises(ValueError, match="at least one filter"):
+        client.preview_companies()

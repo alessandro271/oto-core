@@ -1,4 +1,4 @@
-"""La description `pipecorn` 1.1.0 : celle du client (`oto.tools.pipecorn`), sur l'hôte principal.
+"""La description `pipecorn` 1.2.0 : celle du client (`oto.tools.pipecorn`), sur l'hôte principal.
 
 Une fonction par méthode du client, sous son nom, sauf deux, nommées dans la description : `enrich_contact`
 (l'enrichissement synchrone, servi sur un autre hôte, quand une description n'a qu'une racine) et `probe` (le nom que
@@ -29,6 +29,7 @@ from fabrique.descriptions import CONNECTORS, check
 from fabrique.typescript import connector_module
 from oto.connectors.declared import DECLARED
 from oto.tools.pipecorn import client as pipecorn_client
+from oto.tools.pipecorn._api.companies import COMPANY_LIMIT_MAX
 from oto.tools.pipecorn._api.search import SEARCH_LIMIT_MAX, SEARCH_PAGE_MAX
 from oto.tools.pipecorn.client import PipecornClient
 
@@ -36,12 +37,17 @@ PIPECORN = CONNECTORS / "pipecorn" / "connector.yaml"
 
 ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 LOOKUPS = {"enrich_person", "enrich_account", "company_stack", "company_hiring"}
-SEARCHES = {"search_people_at_company", "get_search", "preview_people"}
-CLASSES = {"read": {"get_enrichment", "get_credits", "get_account_info", "get_search", "preview_people"},
-           "write": {"submit_enrichment", "search_people_at_company"} | LOOKUPS, "sensitive": set()}
+SEARCHES = {"search_people_at_company", "get_search", "preview_people", "search_companies", "get_list",
+            "preview_companies"}
+CLASSES = {"read": {"get_enrichment", "get_credits", "get_account_info", "get_search", "preview_people", "get_list",
+                    "preview_companies"},
+           "write": {"submit_enrichment", "search_people_at_company", "search_companies"} | LOOKUPS,
+           "sensitive": set()}
 LEFT_TO_THE_CLIENT = {"enrich_contact", "probe"}
 LEFT_ARGUMENTS = {"submit_enrichment": {"phone_type", "custom"},
-                  **{name: {"timeout"} for name in LOOKUPS}}
+                  **{name: {"timeout"} for name in LOOKUPS},
+                  # French NAF codes, sent by the client as `industry_codes` [{system, code}].
+                  "search_companies": {"naf_codes"}, "preview_companies": {"naf_codes"}}
 URL = "https://www.linkedin.com/in/janedoe/"
 COMPANY_PAGE = "https://www.linkedin.com/company/example/"
 VALUES = {"enrichment_type": ["phone", "email"], "linkedin_url": URL, "firstname": "Jane", "lastname": "Doe",
@@ -52,7 +58,10 @@ VALUES = {"enrichment_type": ["phone", "email"], "linkedin_url": URL, "firstname
           "search_id": ID, "page": 2, "per_page": 50, "company_linkedin_url": COMPANY_PAGE,
           "company_linkedin_id": "104885158", "job_titles": ["sales"], "excluded_job_titles": ["intern"],
           "seniority_levels": ["300"], "functions": ["25"], "included_locations": ["country:fr"],
-          "excluded_locations": ["country:be"], "included_companies": ["104885158"], "keyword": "saas"}
+          "excluded_locations": ["country:be"], "included_companies": ["104885158"], "keyword": "saas",
+          "webhook_url": "https://hooks.example.com/pipecorn", "list_id": ID, "included_industries": ["4"],
+          "excluded_industries": ["12"], "company_size": ["51-200"], "min_headcount": 50, "max_headcount": 200,
+          "min_year_founded": 2010, "max_year_founded": 2020}
 #: A company's LinkedIn page, not a profile.
 COMPANY_VALUES = {"linkedin_url": COMPANY_PAGE}
 #: A person by its profile OR by its names: the client sends the profile alone.
@@ -85,6 +94,9 @@ NARROWER = {
         {"name": "Sales", "company_linkedin_id": "1", "seniority_levels": ["999"]},
     ],
     "preview_people": [{}, {"included_companies": ["acme"]}],
+    "search_companies": [{"webhook_url": "https://hooks.example.com/x", "name": "x"},
+                         {"webhook_url": "https://hooks.example.com/x", "name": "x", "company_size": ["50-200"]}],
+    "preview_companies": [{}, {"min_headcount": -1}],
     "company_hiring": [
         {"domain": "example.com", "job_title_keywords": []},
         {"domain": "example.com", "job_country_codes": ["fr"]},
@@ -138,6 +150,8 @@ def _sent_by_the_client(name: str, arguments: dict) -> dict:
         positional = [arguments.pop("enrichment_id")]
     if name == "get_search":
         positional = [arguments.pop("search_id")]
+    if name == "get_list":
+        positional = [arguments.pop("list_id")]
     getattr(client, name)(*positional, **arguments)
     assert client.session.request.call_count == 1, name
     (method, url), kwargs = client.session.request.call_args
@@ -165,9 +179,9 @@ def _valid(function: dict, arguments: dict) -> bool:
     return jsonschema.Draft202012Validator(function["input"]).is_valid(arguments)
 
 
-def test_the_description_is_version_1_1_0_and_passes_the_fabrique():
+def test_the_description_is_version_1_2_0_and_passes_the_fabrique():
     description = _description()
-    assert description["connector"]["version"] == "1.1.0"
+    assert description["connector"]["version"] == "1.2.0"
     check(description, PIPECORN)
 
 
@@ -319,7 +333,7 @@ def test_the_searches_run_on_the_database_and_spend_no_credit():
     """Les recherches de personnes : toujours la base de Pipecorn (`live: false`, une constante que l'agent ne voit
     pas), aucune n'est payée en crédits ; la recherche est asynchrone, relevée par `get_search` avec le seul id."""
     functions = _functions()
-    for name in ("search_people_at_company", "preview_people"):
+    for name in ("search_people_at_company", "preview_people", "search_companies", "preview_companies"):
         assert functions[name]["call"]["constants"] == {"body": {"live": False}}, name
         assert "live" not in functions[name]["input"]["properties"], name
     for name in SEARCHES:
@@ -327,6 +341,10 @@ def test_the_searches_run_on_the_database_and_spend_no_credit():
     assert functions["search_people_at_company"]["async"] == {
         "collect": "get_search", "job_id": {"from": "message.id", "to": "search_id"}}
     assert functions["search_people_at_company"]["input"]["properties"]["limit"]["maximum"] == SEARCH_LIMIT_MAX
+    assert functions["search_companies"]["async"] == {
+        "collect": "get_list", "job_id": {"from": "id", "to": "list_id"}}
+    assert functions["search_companies"]["input"]["properties"]["limit"]["maximum"] == COMPANY_LIMIT_MAX
+    assert functions["search_companies"]["input"]["required"] == ["webhook_url", "name"]
     assert functions["get_search"]["input"]["properties"]["per_page"]["maximum"] == SEARCH_PAGE_MAX
 
 

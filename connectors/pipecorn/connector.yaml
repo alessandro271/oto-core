@@ -11,9 +11,11 @@
 # root: this one is the main host, and describes the asynchronous enrichment. Stay the client's, named: enrich_contact
 # (the other host), and probe (the client's name for get_credits, the same request).
 #
-# Eleven functions: submit an enrichment, read its result, read the balance, read the account (free reads); four
-# synchronous lookups, enrich_person, enrich_account, company_stack, company_hiring; and three people searches in
-# Pipecorn's people database, search_people_at_company (asynchronous, read with get_search) and preview_people.
+# Fourteen functions: submit an enrichment, read its result, read the balance, read the account (free reads); four
+# synchronous lookups, enrich_person, enrich_account, company_stack, company_hiring; three people searches in
+# Pipecorn's people database, search_people_at_company (asynchronous, read with get_search) and preview_people; and
+# three company searches in its companies database, search_companies (an import, read with get_list) and
+# preview_companies.
 # submit_enrichment and the four lookups are writes: each spends Pipecorn credits, on a person or a company.
 #
 # People searches (1.1.0): always on Pipecorn's DATABASE, never on a LinkedIn session: live: false is a body
@@ -23,6 +25,14 @@
 # and at least one people filter (Pipecorn answers 400 without one); with an unknown company Pipecorn answers 200 with
 # no search, refused here as search_id_missing. A lead carries email, email_status and phone: stripped from
 # get_search's answer, as without_contacts does.
+#
+# Company searches (1.2.0): the same database rule (live: false, a body constant) and no credit — an import draws on
+# the plan's company import limits, the preview on nothing, get_list is free and not rate-limited. Pipecorn's schema
+# REQUIRES webhook_url on search_companies (its only required key) and POSTs the result there; the same companies are
+# read with get_list and the id, so a caller may point the webhook at a receiver that only acknowledges. get_list
+# returns the companies whole (no pagination); at most 1000 per import. Left to the client, named: naf_codes, French
+# NAF rev. 2 codes the client sends as industry_codes [{system: naf_rev2, code}] (the format sends an argument as
+# given).
 #
 # Asynchronous: submit_enrichment answers at once {enrichment_id, status: pending}; get_enrichment reads it with the
 # enrichment_id alone, status pending, finished (every asked kind done, found or not) or failed (the credits ran out
@@ -70,7 +80,7 @@ connector:
   label: Pipecorn
   logo_domain: pipecorn.com
   namespace: pipecorn
-  version: 1.1.0
+  version: 1.2.0
   api_version: v2
   base_url: https://app.pipecorn.com/api/v2
   auth: { kind: api_key, in: header, name: X-API-KEY, key: api_key }
@@ -574,4 +584,161 @@ functions:
         included_locations: included_locations
         excluded_locations: excluded_locations
         keyword: keyword
+      constants: { body: { live: false } }
+
+  # --- Company searches, in Pipecorn's companies database (live: false, always) ---------------------------------
+
+  - name: search_companies
+    class: write
+    description: >-
+      Import the companies of Pipecorn's companies database that match
+      filters and return at once {id, total, preview}: read them with
+      get_list and the id. Filters, one at least: keyword,
+      included_industries or excluded_industries, included_locations or
+      excluded_locations (location ids), company_size (bands),
+      min_headcount, max_headcount, min_year_founded, max_year_founded.
+      webhook_url is where Pipecorn also POSTs the result (it requires one).
+      limit caps the companies imported (1 to 1000). No credit: it draws on
+      the plan's company import limits. In French: trouver des entreprises,
+      liste de sociétés cibles, ciblage de comptes.
+    input:
+      type: object
+      additionalProperties: false
+      required: [webhook_url, name]
+      anyOf:
+        - { required: [keyword] }
+        - { required: [included_industries] }
+        - { required: [excluded_industries] }
+        - { required: [included_locations] }
+        - { required: [excluded_locations] }
+        - { required: [company_size] }
+        - { required: [min_headcount] }
+        - { required: [max_headcount] }
+        - { required: [min_year_founded] }
+        - { required: [max_year_founded] }
+      properties:
+        webhook_url: { type: string, pattern: "^https?://\\S+$", description: "Where Pipecorn POSTs the result; the read (get_list) needs none." }
+        name: { type: string, pattern: "^\\S(.*\\S)?$", description: "The import's name." }
+        keyword: { type: string, pattern: "^\\S(.*\\S)?$" }
+        included_industries: &industries
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, pattern: "^\\S(.*\\S)?$" }
+        excluded_industries: *industries
+        included_locations: *locations
+        excluded_locations: *locations
+        company_size: &sizes
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { enum: ["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5001-10000", "10001+"] }
+        min_headcount: &count { type: integer, minimum: 0 }
+        max_headcount: *count
+        min_year_founded: *count
+        max_year_founded: *count
+        limit: { type: integer, minimum: 1, maximum: 1000 }
+    examples:
+      - title: SaaS companies of 51 to 200 people, at most 100
+        input: { webhook_url: "https://hooks.example.com/pipecorn", name: SaaS 51-200, keyword: saas, company_size: ["51-200"], limit: 100 }
+    refusals:
+      - { code: list_id_missing, when: "the response carries no import id",
+          message: "Pipecorn answered without starting an import." }
+    expect:
+      - { kind: non_empty, refusal: list_id_missing, path: id }
+    call:
+      method: POST
+      path: /accounts/search
+      body:
+        webhook_url: webhook_url
+        name: name
+        keyword: keyword
+        included_industries: included_industries
+        excluded_industries: excluded_industries
+        included_locations: included_locations
+        excluded_locations: excluded_locations
+        company_size: company_size
+        min_headcount: min_headcount
+        max_headcount: max_headcount
+        min_year_founded: min_year_founded
+        max_year_founded: max_year_founded
+        limit: limit
+      constants: { body: { live: false } }
+    async: { collect: get_list, job_id: { from: id, to: list_id } }
+
+  - name: get_list
+    class: read
+    description: >-
+      Read a Pipecorn company import by its id, from search_companies.
+      status is ONGOING while it runs (read again a few seconds later, 2 s
+      backing off to 30 s); FINISHED, then companies [{company_name,
+      company_website, domain, linkedin_url, linkedin_id, industry,
+      location, employee_count, employee_range, company_type, year_founded,
+      description}], whole, and companies_not_found. Free, and not
+      rate-limited. In French: résultat d'une recherche d'entreprises
+      pipecorn.
+    input:
+      type: object
+      additionalProperties: false
+      required: [list_id]
+      properties:
+        list_id: { type: string, pattern: "^[0-9a-fA-F-]{36}$", description: "From search_companies (id)." }
+    examples:
+      - title: The companies an import found
+        input: { list_id: 9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a }
+    refusals:
+      - { code: list_not_found, when: 404, message: "No Pipecorn list with this id for this key." }
+    call: { method: GET, path: "/lists/{list_id}" }
+
+  - name: preview_companies
+    class: read
+    description: >-
+      How many companies of Pipecorn's companies database match filters
+      (total_count) and up to 25 of them [{company_name, industry,
+      linkedin_url, location, domain, website, employee_count,
+      employee_range, year_founded…}], without an import. The same filters
+      as search_companies, one at least. Free: no credit, no plan limit.
+      In French: combien d'entreprises correspondent, aperçu d'un ciblage.
+    input:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - { required: [keyword] }
+        - { required: [included_industries] }
+        - { required: [excluded_industries] }
+        - { required: [included_locations] }
+        - { required: [excluded_locations] }
+        - { required: [company_size] }
+        - { required: [min_headcount] }
+        - { required: [max_headcount] }
+        - { required: [min_year_founded] }
+        - { required: [max_year_founded] }
+      properties:
+        keyword: { type: string, pattern: "^\\S(.*\\S)?$" }
+        included_industries: *industries
+        excluded_industries: *industries
+        included_locations: *locations
+        excluded_locations: *locations
+        company_size: *sizes
+        min_headcount: *count
+        max_headcount: *count
+        min_year_founded: *count
+        max_year_founded: *count
+    examples:
+      - title: Companies of 201 to 500 people in France
+        input: { company_size: ["201-500"], included_locations: ["country:fr"] }
+    call:
+      method: POST
+      path: /accounts/search/preview
+      body:
+        keyword: keyword
+        included_industries: included_industries
+        excluded_industries: excluded_industries
+        included_locations: included_locations
+        excluded_locations: excluded_locations
+        company_size: company_size
+        min_headcount: min_headcount
+        max_headcount: max_headcount
+        min_year_founded: min_year_founded
+        max_year_founded: max_year_founded
       constants: { body: { live: false } }
