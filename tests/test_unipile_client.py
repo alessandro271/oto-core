@@ -1054,3 +1054,44 @@ def test_une_redirection_est_refusee_jamais_suivie(monkeypatch):
     assert e.value.location == "https://ailleurs.test/v1/x"
     assert "SECRET" not in str(e.value)
     assert len(vus) == 1
+
+
+# ---- invitation to follow a company page (raw request through the proxy) ----
+
+def test_invite_to_follow_company_relays_the_batch_through_the_proxy():
+    calls = []
+    c = _client(canned={"elements": []}, recorder=calls)
+    c.invite_to_follow_company("12345", "ACoAAB1x2y3")
+    assert len(calls) == 1
+    method, path, params, body = calls[0]
+    assert (method, path, params) == ("POST", "/acc/linkedin/", None)
+    assert body == {
+        "url": "https://www.linkedin.com/voyager/api/voyagerRelationshipsDashInvitations",
+        "method": "POST",
+        "bypass_url_encoding": True,
+        "headers": {"x-restli-method": "batch_create"},
+        "query_params": {"inviter": "(organizationUrn:urn%3Ali%3Afsd_company%3A12345)"},
+        "body": {"elements": [{"inviteeMember": "urn:li:fsd_profile:ACoAAB1x2y3",
+                               "genericInvitationType": "ORGANIZATION"}]},
+    }
+
+
+@pytest.mark.parametrize("company_id,provider_id", [
+    ("otomata", "ACoAAB1x2y3"),          # a slug, not the numeric id
+    ("123)(x", "ACoAAB1x2y3"),           # would break out of the unescaped urn
+    ("12345", "marie-dupont"),           # a slug, not the provider id
+    ("12345", "ACoAA1,urn:li:x"),        # would smuggle a second urn
+])
+def test_invite_to_follow_company_refuses_locally_what_is_not_an_id(company_id, provider_id):
+    calls = []
+    c = _client(canned={}, recorder=calls)
+    with pytest.raises(UnipileError):
+        c.invite_to_follow_company(company_id, provider_id)
+    assert calls == []
+
+
+def test_linkedin_raw_without_query_params_sends_no_such_field():
+    calls = []
+    c = _client(canned={}, recorder=calls)
+    c.linkedin_raw("https://www.linkedin.com/voyager/api/x")
+    assert "query_params" not in calls[0][3]

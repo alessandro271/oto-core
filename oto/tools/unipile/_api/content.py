@@ -109,9 +109,11 @@ class _ContentMixin:
         headers: Optional[dict] = None,
         encoding: bool = False,
         force_api: bool = False,
+        query_params: Optional[dict] = None,
     ) -> dict:
         """Relay a raw Voyager request — v2: `POST /v2/{account}/linkedin/`
-        (proxyRequest), body `{url, method, bypass_url_encoding, …}`."""
+        (proxyRequest), body `{url, method, bypass_url_encoding, …}`;
+        `query_params` go in the body's own field, never folded into the url."""
         payload: dict[str, Any] = {
             "url": request_url,
             "method": method,
@@ -121,6 +123,8 @@ class _ContentMixin:
             payload["body"] = body
         if headers:
             payload["headers"] = headers
+        if query_params:
+            payload["query_params"] = query_params
         return self._request("POST", self._acct("/linkedin/"), json=payload)
 
     def get_feed(
