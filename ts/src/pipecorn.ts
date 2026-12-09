@@ -344,11 +344,474 @@ export const companyHiring = defineFunction({
   cost: { per: "request", quantity: 100, unit: "credits" },
 })
 
+export const searchPeopleAtCompany = defineFunction({
+  name: "pipecorn.search_people_at_company",
+  connector: "pipecorn",
+  class: "write",
+  act: true,
+  description: "Search Pipecorn's people database for the people at ONE company and return at once {message: {id, search_name, expected_profiles_count}, status_url}: read the people with get_search and message.id. The company by its LinkedIn page or its numeric LinkedIn id; at least one people filter: job_titles (matched against the current title), excluded_job_titles, seniority_levels, functions (Pipecorn's codes), included_locations or excluded_locations (database location ids such as country:fr). limit caps the people extracted (1 to 2500). No credit: a search draws on the plan's extraction limits. In French: trouver les salariés d'une entreprise, décideurs d'une société, organigramme.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["name"],
+    "oneOf": [{"required": ["company_linkedin_url"]}, {"required": ["company_linkedin_id"]}],
+    "anyOf": [
+      {"required": ["job_titles"]},
+      {"required": ["excluded_job_titles"]},
+      {"required": ["seniority_levels"]},
+      {"required": ["functions"]},
+      {"required": ["included_locations"]},
+      {"required": ["excluded_locations"]}
+    ],
+    "properties": {
+      "name": {"type": "string", "pattern": "^\\S(.*\\S)?$", "description": "The search's name."},
+      "company_linkedin_url": {
+        "type": "string",
+        "pattern": "^https://([a-z]{2,3}\\.)?linkedin\\.com/(company|school|showcase)/\\S+$",
+        "description": "The company's LinkedIn page."
+      },
+      "company_linkedin_id": {"type": "string", "pattern": "^\\d+$", "description": "The company's numeric LinkedIn id."},
+      "job_titles": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "excluded_job_titles": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "seniority_levels": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"enum": ["100", "110", "120", "130", "200", "210", "220", "300", "310", "320"]}
+      },
+      "functions": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19",
+            "20",
+            "21",
+            "22",
+            "23",
+            "24",
+            "25",
+            "26"
+          ]
+        }
+      },
+      "included_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "excluded_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "limit": {"type": "integer", "minimum": 1, "maximum": 2500}
+    }
+  },
+  examples: [
+    { title: "The sales people at a company, at most 20", input: {"name": "Sales at Example", "company_linkedin_url": "https://www.linkedin.com/company/example/", "job_titles": ["sales"], "limit": 20} },
+  ],
+  refusals: [
+    { code: "search_id_missing", when: "the response carries no search id", message: "Pipecorn answered without creating a search: no company was found for this LinkedIn page." },
+  ],
+  expect: [
+    { kind: "non_empty", refusal: "search_id_missing", path: "message.id" },
+  ],
+  request: {
+    method: "POST",
+    path: "/leads/search",
+    pathParams: [],
+    query: {},
+    body: {"name": "name", "company_linkedin_url": "company_linkedin_url", "company_linkedin_id": "company_linkedin_id", "job_titles": "job_titles", "excluded_job_titles": "excluded_job_titles", "seniority_levels": "seniority_levels", "functions": "functions", "included_locations": "included_locations", "excluded_locations": "excluded_locations", "limit": "limit"},
+    headers: {},
+    constants: {"body": {"live": false}},
+  },
+  async: { collect: "pipecorn.get_search", jobId: { from: "message.id", to: "search_id" } },
+})
+
+export const getSearch = defineFunction({
+  name: "pipecorn.get_search",
+  connector: "pipecorn",
+  class: "read",
+  act: false,
+  description: "Read a Pipecorn people search by its id, from search_people_at_company. While it runs, only search (status ongoing, results_ready false): read again a few seconds later (2 s, backing off to 30 s). Once results_ready: leads [{lead: {first_name, last_name, title, linkedin_url, location, positions…}, company: {name, website, linkedin_url…}}] and pagination {page, per_page, total_count, has_more}. Contact fields are removed. Free, and exempt from the rate limit. In French: résultat d'une recherche de personnes pipecorn.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["search_id"],
+    "properties": {
+      "search_id": {
+        "type": "string",
+        "pattern": "^[0-9a-fA-F-]{36}$",
+        "description": "From search_people_at_company (message.id)."
+      },
+      "page": {"type": "integer", "minimum": 1},
+      "per_page": {"type": "integer", "minimum": 1, "maximum": 500}
+    }
+  },
+  examples: [
+    { title: "The people a search found", input: {"search_id": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"} },
+  ],
+  refusals: [
+    { code: "search_not_found", when: 404, message: "No Pipecorn search with this id for this key." },
+  ],
+  request: {
+    method: "GET",
+    path: "/searches/{search_id}",
+    pathParams: ["search_id"],
+    query: {"page": "page", "per_page": "per_page"},
+    body: {},
+    headers: {},
+  },
+  output: { strip: ["leads.lead.email", "leads.lead.email_status", "leads.lead.phone"] },
+})
+
+export const previewPeople = defineFunction({
+  name: "pipecorn.preview_people",
+  connector: "pipecorn",
+  class: "read",
+  act: false,
+  description: "How many people of Pipecorn's people database match filters (total_count) and up to 25 of them [{full_name, headline, current_company, current_title, linkedin_id, profile_url}], without creating a search. included_companies: numeric LinkedIn ids of their current company. At least one filter or keyword. Free: no credit, no plan limit. In French: combien de personnes correspondent, aperçu d'une recherche de prospects.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "anyOf": [
+      {"required": ["included_companies"]},
+      {"required": ["job_titles"]},
+      {"required": ["excluded_job_titles"]},
+      {"required": ["seniority_levels"]},
+      {"required": ["functions"]},
+      {"required": ["included_locations"]},
+      {"required": ["excluded_locations"]},
+      {"required": ["keyword"]}
+    ],
+    "properties": {
+      "included_companies": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\d+$"},
+        "description": "Numeric LinkedIn ids of the people's current company."
+      },
+      "job_titles": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "excluded_job_titles": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "seniority_levels": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"enum": ["100", "110", "120", "130", "200", "210", "220", "300", "310", "320"]}
+      },
+      "functions": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19",
+            "20",
+            "21",
+            "22",
+            "23",
+            "24",
+            "25",
+            "26"
+          ]
+        }
+      },
+      "included_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "excluded_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "keyword": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+    }
+  },
+  examples: [
+    { title: "Heads of sales in France", input: {"job_titles": ["head of sales"], "included_locations": ["country:fr"]} },
+  ],
+  refusals: [],
+  request: {
+    method: "POST",
+    path: "/leads/advanced_search/preview",
+    pathParams: [],
+    query: {},
+    body: {"included_companies": "included_companies", "job_titles": "job_titles", "excluded_job_titles": "excluded_job_titles", "seniority_levels": "seniority_levels", "functions": "functions", "included_locations": "included_locations", "excluded_locations": "excluded_locations", "keyword": "keyword"},
+    headers: {},
+    constants: {"body": {"live": false}},
+  },
+})
+
+export const searchCompanies = defineFunction({
+  name: "pipecorn.search_companies",
+  connector: "pipecorn",
+  class: "write",
+  act: true,
+  description: "Import the companies of Pipecorn's companies database that match filters and return at once {id, total, preview}: read them with get_list and the id. Filters, one at least: keyword, included_industries or excluded_industries, included_locations or excluded_locations (location ids), company_size (bands), min_headcount, max_headcount, min_year_founded, max_year_founded. webhook_url is where Pipecorn also POSTs the result (it requires one). limit caps the companies imported (1 to 1000). No credit: it draws on the plan's company import limits. In French: trouver des entreprises, liste de sociétés cibles, ciblage de comptes.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["webhook_url", "name"],
+    "anyOf": [
+      {"required": ["keyword"]},
+      {"required": ["included_industries"]},
+      {"required": ["excluded_industries"]},
+      {"required": ["included_locations"]},
+      {"required": ["excluded_locations"]},
+      {"required": ["company_size"]},
+      {"required": ["min_headcount"]},
+      {"required": ["max_headcount"]},
+      {"required": ["min_year_founded"]},
+      {"required": ["max_year_founded"]}
+    ],
+    "properties": {
+      "webhook_url": {
+        "type": "string",
+        "pattern": "^https?://\\S+$",
+        "description": "Where Pipecorn POSTs the result; the read (get_list) needs none."
+      },
+      "name": {"type": "string", "pattern": "^\\S(.*\\S)?$", "description": "The import's name."},
+      "keyword": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+      "included_industries": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "excluded_industries": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "included_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "excluded_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "company_size": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"enum": ["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5001-10000", "10001+"]}
+      },
+      "min_headcount": {"type": "integer", "minimum": 0},
+      "max_headcount": {"type": "integer", "minimum": 0},
+      "min_year_founded": {"type": "integer", "minimum": 0},
+      "max_year_founded": {"type": "integer", "minimum": 0},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
+    }
+  },
+  examples: [
+    { title: "SaaS companies of 51 to 200 people, at most 100", input: {"webhook_url": "https://hooks.example.com/pipecorn", "name": "SaaS 51-200", "keyword": "saas", "company_size": ["51-200"], "limit": 100} },
+  ],
+  refusals: [
+    { code: "list_id_missing", when: "the response carries no import id", message: "Pipecorn answered without starting an import." },
+  ],
+  expect: [
+    { kind: "non_empty", refusal: "list_id_missing", path: "id" },
+  ],
+  request: {
+    method: "POST",
+    path: "/accounts/search",
+    pathParams: [],
+    query: {},
+    body: {"webhook_url": "webhook_url", "name": "name", "keyword": "keyword", "included_industries": "included_industries", "excluded_industries": "excluded_industries", "included_locations": "included_locations", "excluded_locations": "excluded_locations", "company_size": "company_size", "min_headcount": "min_headcount", "max_headcount": "max_headcount", "min_year_founded": "min_year_founded", "max_year_founded": "max_year_founded", "limit": "limit"},
+    headers: {},
+    constants: {"body": {"live": false}},
+  },
+  async: { collect: "pipecorn.get_list", jobId: { from: "id", to: "list_id" } },
+})
+
+export const getList = defineFunction({
+  name: "pipecorn.get_list",
+  connector: "pipecorn",
+  class: "read",
+  act: false,
+  description: "Read a Pipecorn company import by its id, from search_companies. status is ONGOING while it runs (read again a few seconds later, 2 s backing off to 30 s); FINISHED, then companies [{company_name, company_website, domain, linkedin_url, linkedin_id, industry, location, employee_count, employee_range, company_type, year_founded, description}], whole, and companies_not_found. Free, and not rate-limited. In French: résultat d'une recherche d'entreprises pipecorn.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["list_id"],
+    "properties": {
+      "list_id": {"type": "string", "pattern": "^[0-9a-fA-F-]{36}$", "description": "From search_companies (id)."}
+    }
+  },
+  examples: [
+    { title: "The companies an import found", input: {"list_id": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"} },
+  ],
+  refusals: [
+    { code: "list_not_found", when: 404, message: "No Pipecorn list with this id for this key." },
+  ],
+  request: {
+    method: "GET",
+    path: "/lists/{list_id}",
+    pathParams: ["list_id"],
+    query: {},
+    body: {},
+    headers: {},
+  },
+})
+
+export const previewCompanies = defineFunction({
+  name: "pipecorn.preview_companies",
+  connector: "pipecorn",
+  class: "read",
+  act: false,
+  description: "How many companies of Pipecorn's companies database match filters (total_count) and up to 25 of them [{company_name, industry, linkedin_url, location, domain, website, employee_count, employee_range, year_founded…}], without an import. The same filters as search_companies, one at least. Free: no credit, no plan limit. In French: combien d'entreprises correspondent, aperçu d'un ciblage.",
+  schema: {
+    "type": "object",
+    "additionalProperties": false,
+    "anyOf": [
+      {"required": ["keyword"]},
+      {"required": ["included_industries"]},
+      {"required": ["excluded_industries"]},
+      {"required": ["included_locations"]},
+      {"required": ["excluded_locations"]},
+      {"required": ["company_size"]},
+      {"required": ["min_headcount"]},
+      {"required": ["max_headcount"]},
+      {"required": ["min_year_founded"]},
+      {"required": ["max_year_founded"]}
+    ],
+    "properties": {
+      "keyword": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+      "included_industries": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "excluded_industries": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"}
+      },
+      "included_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "excluded_locations": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\S(.*\\S)?$"},
+        "description": "Database location ids, such as country:fr."
+      },
+      "company_size": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"enum": ["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5001-10000", "10001+"]}
+      },
+      "min_headcount": {"type": "integer", "minimum": 0},
+      "max_headcount": {"type": "integer", "minimum": 0},
+      "min_year_founded": {"type": "integer", "minimum": 0},
+      "max_year_founded": {"type": "integer", "minimum": 0}
+    }
+  },
+  examples: [
+    { title: "Companies of 201 to 500 people in France", input: {"company_size": ["201-500"], "included_locations": ["country:fr"]} },
+  ],
+  refusals: [],
+  request: {
+    method: "POST",
+    path: "/accounts/search/preview",
+    pathParams: [],
+    query: {},
+    body: {"keyword": "keyword", "included_industries": "included_industries", "excluded_industries": "excluded_industries", "included_locations": "included_locations", "excluded_locations": "excluded_locations", "company_size": "company_size", "min_headcount": "min_headcount", "max_headcount": "max_headcount", "min_year_founded": "min_year_founded", "max_year_founded": "max_year_founded"},
+    headers: {},
+    constants: {"body": {"live": false}},
+  },
+})
+
 export const connector = defineConnector({
   name: "pipecorn",
   label: "Pipecorn",
   namespace: "pipecorn",
-  version: "1.0.1",
+  version: "1.2.0",
   apiVersion: "v2",
   logoDomain: "pipecorn.com",
   logo: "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",
@@ -378,5 +841,11 @@ export const connector = defineConnector({
     enrichAccount,
     companyStack,
     companyHiring,
+    searchPeopleAtCompany,
+    getSearch,
+    previewPeople,
+    searchCompanies,
+    getList,
+    previewCompanies,
   ],
 })

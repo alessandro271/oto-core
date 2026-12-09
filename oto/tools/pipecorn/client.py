@@ -35,6 +35,14 @@ What the caller needs to know, and cannot guess:
   synchronous lookups are priced for no contact: their answers are returned as-is, and
   `without_contacts` removes every email and phone field from them, at any depth (a
   hiring team's members included) — what a consumer serves goes through it.
+- **People searches** (main host, `_api/search.py`): the people at one company (a
+  search, created then read back with `get_search`) and a preview by filters, both on
+  Pipecorn's people DATABASE (`live: false`, always). No credit: a search draws on the
+  plan's extraction limits; the preview draws on nothing. A lead carries contact fields:
+  serve it through `without_contacts`.
+- **Company searches** (main host, `_api/companies.py`): an import of the companies
+  matching filters (read back with `get_list`; Pipecorn also requires a `webhook_url`)
+  and a preview, on its companies DATABASE. No credit: the company import limits.
 - **An unreadable answer** (a 2xx whose body is not JSON) raises `PipecornUnreadable`,
   never a `ValueError` that would read as a refused input or key.
 - **Credit errors.** 402 `insufficient_credits` (balance too low, nothing spent), 403
@@ -53,6 +61,8 @@ import requests
 from ..common import raise_for_upstream
 from ..common.credentials import require
 from ..http.client import refuse_redirect
+from ._api.companies import CompaniesMixin
+from ._api.search import SearchMixin
 
 BASE_URL = "https://app.pipecorn.com/api/v2"
 SYNC_URL = "https://api.pipecorn.com/v2"
@@ -134,9 +144,10 @@ def without_contacts(answer: Any) -> Any:
     return answer
 
 
-class PipecornClient:
+class PipecornClient(SearchMixin, CompaniesMixin):
     """Pipecorn API v2: waterfall enrichment (synchronous, or submitted then polled),
-    profiles, accounts, technologies and job postings, and the account's balance."""
+    profiles, accounts, technologies and job postings, people and company searches in its
+    database (`_api/search.py`, `_api/companies.py`), and the account's balance."""
 
     BASE_URL = BASE_URL
     SYNC_URL = SYNC_URL
