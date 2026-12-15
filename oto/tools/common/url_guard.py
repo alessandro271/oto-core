@@ -25,7 +25,15 @@ a 3xx is returned to the caller as is. The adapter itself refuses a request
 that is not https or whose `verify` is anything but `True` or the path of a CA
 bundle, and tries at most `MAX_CONNECT_ATTEMPTS` of the checked addresses,
 within one deadline for the whole connection, resolution included (each
-resolution is bounded too). A refusal of the transport
+resolution is bounded too). Every resolution, the check's included, runs in a
+thread of its own: at most `MAX_RESOLUTION_THREADS` of them at once, a request
+past that cap refused at once with `REFUSED_HOST` (and counted in the log), at
+most `MAX_RESOLUTIONS_PER_DOMAIN` of them for one registrable domain (the
+per-domain sub-cap, refused alike; the public suffix list, private section
+included, is the one embedded in the `publicsuffixlist` package, read without
+network and refreshed when that dependency is upgraded), and a request for a (host, port) already being
+resolved waits for that resolution, within its own timeout, instead of starting
+another; an IP literal is not resolved. A refusal of the transport
 raises `PinRefused`, a `ValueError` that neither urllib3 nor requests catches,
 whose message names neither the host nor an address: each caller turns it into
 its own refusal. A consumer's own adapter declares that it guards its
@@ -37,13 +45,16 @@ used only when its adapter for the address carries that marker
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
+import logging
 import socket
 import threading
 import time
 from urllib.parse import urlsplit
 
 import requests
+from publicsuffixlist import PublicSuffixList
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPSConnection
 from urllib3.connectionpool import HTTPSConnectionPool
@@ -52,6 +63,8 @@ from urllib3.util import connection as _connection
 from urllib3.util import parse_url
 
 from .errors import UpstreamHTTPError
+
+_log = logging.getLogger(__name__)
 
 
 def non_public(ip: ipaddress._BaseAddress) -> bool:
@@ -112,25 +125,133 @@ def _resolve(host: str, port: int) -> list[str]:
     return sorted({info[4][0].split("%", 1)[0] for info in infos}, key=lambda a: (":" in a, a))
 
 
+#: The resolution threads alive at once, at most (`getaddrinfo` takes no timeout: a resolver that does not answer
+#: leaves its thread running until the system gives up). Past this cap a resolution is refused at once, never queued.
+MAX_RESOLUTION_THREADS = 64
+
+#: The per-domain sub-cap: the resolution threads alive at once for one registrable domain (`_domain_key`), at most, so
+#: that the names of one domain whose resolver does not answer cannot take every slot of `MAX_RESOLUTION_THREADS`,
+#: which stays the overall safety net. Past it a resolution is refused at once too.
+MAX_RESOLUTIONS_PER_DOMAIN = 8
+
+# One slot per live resolution thread: taken without waiting before the thread starts, given back by the thread itself
+# when it ends.
+_resolution_slots = threading.BoundedSemaphore(MAX_RESOLUTION_THREADS)
+
+# Under `_in_flight_lock`: the resolutions in flight, by (host, port); the domain tokens taken, by domain (a domain
+# leaves the table when its last token is given back); the count of resolutions refused at either cap.
+_in_flight: dict[tuple[str, int], "_Resolution"] = {}
+_domain_tokens: dict[str, int] = {}
+_in_flight_lock = threading.Lock()
+_refused_at_cap = 0
+
+
+@functools.cache
+def _public_suffixes() -> PublicSuffixList:
+    """The public suffix list embedded in the `publicsuffixlist` package, private section included (`herokuapp.com`,
+    `github.io`… count as suffixes), read once from the package's own file: no network, no write. It is refreshed
+    when that dependency is upgraded."""
+    return PublicSuffixList(only_icann=False)
+
+
+def _domain_key(host: str) -> str | None:
+    """The key of the per-domain sub-cap: the registrable domain of the name (lowercase, a final dot dropped), the name
+    itself when it is a public suffix or has none; `None` for an IP literal, which is never resolved."""
+    if _ip_literal(host) is not None:
+        return None
+    name = host.rstrip(".").lower()
+    return _public_suffixes().privatesuffix(name) or name
+
+
+def _ip_literal(host: str) -> str | None:
+    """`host` as an address when it is an IP literal (an IPv6 zone id stripped), else `None`."""
+    try:
+        return str(ipaddress.ip_address(host.split("%", 1)[0]))
+    except ValueError:
+        return None
+
+
+class _Resolution:
+    """One resolution in flight, shared by every caller asking for the same (host, port) while it runs."""
+
+    def __init__(self) -> None:
+        self._done = threading.Event()
+        self.addresses: list[str] | None = None
+        self.error: BaseException | None = None
+
+    def wait(self, seconds: float) -> bool:
+        """Whether the resolution has ended within `seconds`."""
+        return self._done.wait(max(seconds, 0.0))
+
+    def run(self, key: tuple[str, int], domain: str, slots: threading.BoundedSemaphore,
+            tokens: dict[str, int]) -> None:
+        """The body of the resolution thread: resolve, then leave the in-flight table, give the domain token and the
+        slot back and wake the callers, whatever happened."""
+        try:
+            self.addresses = _resolve(*key)
+        except BaseException as e:  # noqa: BLE001 — handed back to the callers as is
+            self.error = e
+        finally:
+            with _in_flight_lock:
+                if _in_flight.get(key) is self:
+                    del _in_flight[key]
+                _give_domain_token(tokens, domain)
+            slots.release()
+            self._done.set()
+
+
+def _give_domain_token(tokens: dict[str, int], domain: str) -> None:
+    """Give one token of `domain` back (under `_in_flight_lock`)."""
+    if tokens[domain] <= 1:
+        del tokens[domain]
+    else:
+        tokens[domain] -= 1
+
+
+def _refuse_at_cap(which: str, cap: int) -> PinRefused:
+    """The refusal of a resolution past a cap, counted in the log without the host nor its domain (called under
+    `_in_flight_lock`)."""
+    global _refused_at_cap
+    _refused_at_cap += 1
+    _log.warning("url_guard: resolution refused at the %s (%d resolution threads already alive; refused at a cap: %d)",
+                 which, cap, _refused_at_cap)
+    return PinRefused(REFUSED_HOST)
+
+
 def _resolve_within(host: str, port: int, seconds: float) -> list[str]:
     """`_resolve` bounded in time: `TimeoutError` when it has not answered within `seconds` (`getaddrinfo` takes no
-    timeout: it runs in a daemon thread, left to finish on its own)."""
-    outcome: dict = {}
-
-    def resolve() -> None:
-        try:
-            outcome["addresses"] = _resolve(host, port)
-        except BaseException as e:  # noqa: BLE001 — handed back to the caller as is
-            outcome["error"] = e
-
-    thread = threading.Thread(target=resolve, name="url-guard-resolve", daemon=True)
-    thread.start()
-    thread.join(max(seconds, 0.0))
-    if thread.is_alive():
+    timeout: it runs in a daemon thread, left to finish on its own). An IP literal is its own answer, without a thread.
+    A (host, port) already being resolved is waited for, not resolved again; a new resolution past
+    `MAX_RESOLUTIONS_PER_DOMAIN` for its domain or past `MAX_RESOLUTION_THREADS` raises `PinRefused` (`REFUSED_HOST`)
+    at once, without a thread."""
+    literal = _ip_literal(host)
+    if literal is not None:
+        return [literal]
+    key, domain = (host, port), _domain_key(host)
+    with _in_flight_lock:
+        pending = _in_flight.get(key)
+        if pending is None:
+            tokens, slots = _domain_tokens, _resolution_slots
+            if tokens.get(domain, 0) >= MAX_RESOLUTIONS_PER_DOMAIN:
+                raise _refuse_at_cap("per-domain sub-cap", MAX_RESOLUTIONS_PER_DOMAIN)
+            if not slots.acquire(blocking=False):
+                raise _refuse_at_cap("cap", MAX_RESOLUTION_THREADS)
+            tokens[domain] = tokens.get(domain, 0) + 1
+            pending = _Resolution()
+            thread = threading.Thread(target=pending.run, args=(key, domain, slots, tokens), name="url-guard-resolve",
+                                      daemon=True)
+            try:
+                thread.start()
+            except BaseException:
+                _give_domain_token(tokens, domain)  # no thread to give them back
+                slots.release()
+                raise
+            _in_flight[key] = pending
+    if not pending.wait(seconds):
         raise TimeoutError("the resolution of the host timed out")
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["addresses"]
+    if pending.error is not None:
+        raise pending.error
+    return list(pending.addresses)
 
 
 def _any_non_public(addresses: list[str]) -> bool:
@@ -189,6 +310,8 @@ class _Pinned:
             addresses = _resolve_within(self._dns_host, self.port, min(per_try, deadline - _clock()))
         except TimeoutError as e:
             raise self._timed_out(per_try) from e
+        except PinRefused:
+            raise
         except (OSError, ValueError, UnicodeError) as e:
             raise NewConnectionError(self, f"Failed to resolve the host: {e}") from e
         if not addresses or _any_non_public(addresses):
