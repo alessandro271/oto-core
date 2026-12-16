@@ -707,6 +707,26 @@ def test_react_message_path_with_chat_id():
     assert rec[0][1] == "/acc/chats/CH1/messages/MSG1/reactions"
 
 
+# ---- publier, republier -------------------------------------------------
+
+def test_create_post_sends_text_only_by_default():
+    rec = []
+    c = _client(canned={}, recorder=rec)
+    c.create_post("Bonjour")
+    assert rec[0][:2] == ("POST", "/acc/posts")
+    assert rec[0][3] == {"text": "Bonjour"}
+
+
+def test_create_post_reshares_with_quoted_post_id():
+    """Republier = `quoted_post_id` dans le corps ; texte vide = repost sans
+    commentaire (v2)."""
+    rec = []
+    c = _client(canned={}, recorder=rec)
+    c.create_post("", quoted_post_id="POST1")
+    assert rec[0][:2] == ("POST", "/acc/posts")
+    assert rec[0][3] == {"text": "", "quoted_post_id": "POST1"}
+
+
 # ---- inmail (#178) + contrats -------------------------------------------
 
 def test_inmail_balance_uses_v2_route():

@@ -83,8 +83,14 @@ class _ContentMixin:
             "GET", self._acct(f"{path}/{what}"), params=params,
         ))
 
-    def create_post(self, text: str) -> dict:
-        return self._request("POST", self._acct("/posts"), json={"text": text})
+    def create_post(self, text: str, quoted_post_id: Optional[str] = None) -> dict:
+        """Publish a post. `quoted_post_id` reshares an existing post (v2 body
+        field): with an empty `text` it is a plain repost, with a `text` a repost
+        carrying that commentary. Omitted from the body when not given."""
+        body: dict[str, Any] = {"text": text}
+        if quoted_post_id:
+            body["quoted_post_id"] = quoted_post_id
+        return self._request("POST", self._acct("/posts"), json=body)
 
     def comment_post(self, post_id: str, text: str) -> dict:
         return self._request(

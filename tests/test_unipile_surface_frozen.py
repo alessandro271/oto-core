@@ -41,7 +41,7 @@ EXPECTED_MEMBERS = {
     'account_id': "(self) -> 'str'",
     'cancel_invitation': "(self, invitation_id: 'str') -> 'dict'",
     'comment_post': "(self, post_id: 'str', text: 'str') -> 'dict'",
-    'create_post': "(self, text: 'str') -> 'dict'",
+    'create_post': "(self, text: 'str', quoted_post_id: 'Optional[str]' = None) -> 'dict'",
     'delete_account': "(self, account_id: 'str') -> 'None'",
     'endorse_profile': "(self, profile_id: 'str', skill_endorsement_id: 'int') -> 'dict'",
     'get_company': "(self, identifier: 'str', resolve: 'bool' = True) -> 'dict'",
