@@ -16,7 +16,12 @@ from urllib.parse import quote
 import requests
 
 from ..const import _REQUEST_TIMEOUT
-from ..errors import UnipileError
+from ..errors import (
+    UnipileError,
+    UnipileRateLimited,
+    _parse_retry_after,
+    _retry_after_header,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +154,28 @@ class _AccountsMixin:
         200 = usable, 401 = disconnected (checkpoint / aborted login / dead cookie).
         Distinct from the account's `status:'running'`, which can lie on a
         stillborn account (abandoned wizard). Used to bind only an account that is ACTUALLY
-        usable (a stillborn account preferred over the old healthy one = incident we've seen)."""
+        usable (a stillborn account preferred over the old healthy one = incident we've seen).
+
+        RAISES when the probe could not tell: 429 (`users/me` counts against the
+        account's daily allowance, so a busy but healthy account gets refused), 5xx,
+        network error. "Unknown" is never answered as False: a rate-limited account
+        would read as disconnected, and its owner be told to reconnect for nothing."""
         try:
             resp = self.session.request(
                 "GET", f"{self.base_url}/{quote(account_id, safe='')}/users/me",
                 timeout=_REQUEST_TIMEOUT)
-        except requests.RequestException:
-            return False
+        except requests.RequestException as e:
+            raise UnipileError(
+                f"Unipile: network error ({type(e).__name__}).") from e
+        if resp.status_code == 429:
+            raise UnipileRateLimited(
+                "Unipile 429: session probe rate-limited.",
+                retry_after=(_retry_after_header(resp.headers)
+                             or _parse_retry_after(resp.text)))
+        if resp.status_code >= 500:
+            raise UnipileError(
+                f"Unipile {resp.status_code}: session probe unavailable.",
+                status_code=resp.status_code)
         return resp.status_code == 200
 
     # ---- hosted auth -----------------------------------------------------

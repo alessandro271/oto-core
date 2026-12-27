@@ -6,9 +6,10 @@ location/company/industry n'ont PAS la même forme selon l'API :
   recruiter       → [{id, priority?}]
 Envoyer la forme classic à recruiter/SN renvoyait 400 « Expected object »."""
 import pytest
+import requests
 
 from oto.tools.unipile import UnipileClient
-from oto.tools.unipile.client import UnipileError
+from oto.tools.unipile.client import UnipileError, UnipileRateLimited
 
 
 def _client(rec=None):
@@ -96,6 +97,43 @@ def test_account_alive(monkeypatch):
     monkeypatch.setattr(c.session, "request",
                         lambda *a, **k: type("R", (), {"status_code": 401})())
     assert c.account_alive("acc_x") is False
+
+
+def _probe(monkeypatch, status, text="", headers=None):
+    c = UnipileClient(api_key="k", account_id="acc")
+    resp = type("R", (), {"status_code": status, "text": text, "headers": headers or {}})()
+    monkeypatch.setattr(c.session, "request", lambda *a, **k: resp)
+    return c
+
+
+def test_account_alive_rate_limited_is_unknown_not_dead(monkeypatch):
+    c = _probe(monkeypatch, 429, '{"title": "We only allow 100 requests. Retry in 6 hours."}')
+    with pytest.raises(UnipileRateLimited) as e:
+        c.account_alive("acc_x")
+    assert e.value.retry_after == 6 * 3600
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_account_alive_server_error_is_unknown_not_dead(monkeypatch, status):
+    with pytest.raises(UnipileError) as e:
+        _probe(monkeypatch, status).account_alive("acc_x")
+    assert e.value.status_code == status
+
+
+def test_account_alive_network_error_is_unknown_not_dead(monkeypatch):
+    c = UnipileClient(api_key="k", account_id="acc")
+
+    def boom(*a, **k):
+        raise requests.ConnectTimeout("slow")
+
+    monkeypatch.setattr(c.session, "request", boom)
+    with pytest.raises(UnipileError):
+        c.account_alive("acc_x")
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_account_alive_other_refusals_stay_dead(monkeypatch, status):
+    assert _probe(monkeypatch, status).account_alive("acc_x") is False
 
 
 # ---- reconnect ------------------------------------------------------------
