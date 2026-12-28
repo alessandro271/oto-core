@@ -227,9 +227,9 @@ def _shaped(answer, paths: list[str], items: str | None = None):
     return answer
 
 
-def test_the_description_is_version_1_6_1_and_passes_the_fabrique():
+def test_the_description_is_version_1_6_3_and_passes_the_fabrique():
     description = _description()
-    assert description["connector"]["version"] == "1.6.2"
+    assert description["connector"]["version"] == "1.6.3"
     check(description, LINKEDIN)
 
 

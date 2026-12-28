@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from urllib.parse import quote
 
 import requests
 
@@ -22,6 +21,8 @@ from ..errors import (
     _parse_retry_after,
     _retry_after_header,
 )
+from ...common.path_segment import path_segment as seg
+from ...http.client import refuse_redirect
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,7 @@ class _AccountsMixin:
         same person will start from a NEW `account_id` — so the ownership history
         on the caller's side (dead bindings) will no longer rebind this account.
         204 expected; an unknown id bubbles up as a 404 `UnipileError`."""
-        self._request("DELETE", f"/accounts/{quote(account_id, safe='')}")
+        self._request("DELETE", f"/accounts/{seg(account_id, 'account_id')}")
 
     def account_id(self) -> str:
         """LinkedIn `account_id`: the one provided, otherwise the 1st LinkedIn account of the
@@ -130,7 +131,7 @@ class _AccountsMixin:
         diagnostic that LIES costs hours. Case-insensitive comparison, on
         `provider` (v2) with `type` fallback (v1), and the failure message LISTS the
         providers actually seen."""
-        if self._account_id:
+        if self._account_id is not None:
             return self._account_id
         seen: list[str] = []
         for acc in self.list_accounts():
@@ -151,32 +152,37 @@ class _AccountsMixin:
 
     def account_alive(self, account_id: str) -> bool:
         """Is the account's SESSION alive? `GET /v2/{account_id}/users/me`:
-        200 = usable, 401 = disconnected (checkpoint / aborted login / dead cookie).
+        200 = usable, 401 = disconnected (checkpoint / aborted login / dead cookie),
+        404 = no such account.
         Distinct from the account's `status:'running'`, which can lie on a
         stillborn account (abandoned wizard). Used to bind only an account that is ACTUALLY
         usable (a stillborn account preferred over the old healthy one = incident we've seen).
 
-        RAISES when the probe could not tell: 429 (`users/me` counts against the
-        account's daily allowance, so a busy but healthy account gets refused), 5xx,
-        network error. "Unknown" is never answered as False: a rate-limited account
-        would read as disconnected, and its owner be told to reconnect for nothing."""
+        RAISES on any other answer, the probe could not tell: 429 (`users/me` counts
+        against the account's daily allowance, so a busy but healthy account gets
+        refused), 403, 5xx, redirect, network error. "Unknown" is never answered as
+        False: a rate-limited account would read as disconnected, and its owner be
+        told to reconnect for nothing."""
         try:
             resp = self.session.request(
-                "GET", f"{self.base_url}/{quote(account_id, safe='')}/users/me",
-                timeout=_REQUEST_TIMEOUT)
+                "GET", f"{self.base_url}/{seg(account_id, 'account_id')}/users/me",
+                timeout=_REQUEST_TIMEOUT, allow_redirects=False)
         except requests.RequestException as e:
             raise UnipileError(
                 f"Unipile: network error ({type(e).__name__}).") from e
+        refuse_redirect(resp)
+        if resp.status_code == 200:
+            return True
+        if resp.status_code in (401, 404):
+            return False
         if resp.status_code == 429:
             raise UnipileRateLimited(
                 "Unipile 429: session probe rate-limited.",
                 retry_after=(_retry_after_header(resp.headers)
                              or _parse_retry_after(resp.text)))
-        if resp.status_code >= 500:
-            raise UnipileError(
-                f"Unipile {resp.status_code}: session probe unavailable.",
-                status_code=resp.status_code)
-        return resp.status_code == 200
+        raise UnipileError(
+            f"Unipile {resp.status_code}: the session probe could not tell.",
+            status_code=resp.status_code)
 
     # ---- hosted auth -----------------------------------------------------
 
